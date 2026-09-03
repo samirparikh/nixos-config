@@ -32,6 +32,7 @@
     sshfs
     tor-browser
     exercism
+    easyeffects
   ]) ++ (with pkgs-unstable; [
     chromium
     microsoft-edge
