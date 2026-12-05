@@ -3,6 +3,14 @@
 {
   programs.firefox = {
     enable = true;
+
+    # Pin the legacy pre-26.05 path. Adopting the new XDG default
+    # ("${config.xdg.configHome}/mozilla/firefox") means hand-moving the
+    # existing ~1.3G ~/.mozilla/firefox profile while Firefox is closed, and
+    # does not move native messaging hosts. Not worth coupling to the 26.05
+    # upgrade; revisit as a standalone change.
+    configPath = ".mozilla/firefox";
+
     profiles.samir = {
       extensions = {
         packages = with pkgs.nur.repos.rycee.firefox-addons; [

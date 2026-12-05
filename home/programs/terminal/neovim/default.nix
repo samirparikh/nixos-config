@@ -25,6 +25,11 @@ in
     vimAlias = true;
     vimdiffAlias = true;
 
+    # Adopt the 26.05 defaults explicitly. No plugin here uses the Ruby or
+    # Python 3 remote-plugin providers, so the wrappers are dead weight.
+    withRuby = false;
+    withPython3 = false;
+
     extraPackages = with pkgs; [
       # .NET (temporarily disabled — see nixPaths comment above)
       # omnisharp-roslyn
