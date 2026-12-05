@@ -176,8 +176,9 @@ test -e /run/secrets/search_domain; echo $?  # 0
 
 `/run/secrets.d` is `root:keys` and `samir` is not in `keys`, so `ls /run/secrets` fails without sudo. Test individual paths by name instead — traverse (`--x`) is permitted.
 
-What's left:
-1. Rebuild and verify `t450s` on 26.05: `sudo nixos-rebuild boot --flake .#t450s`, reboot, confirm `nixos-version`, then run the checks above (minus the sops one — the laptop has no secrets). Every fix is in a shared module, so the laptop inherits them all.
+What's left: **see `t450s-sync.md`** — the phased plan for bringing the laptop to the desktop's state, which must happen before item 3. Short version: the laptop's config is already near-identical and `.#t450s` builds warning-free; it has simply never been rebuilt since the 26.05 bump. Use `nixos-rebuild boot` + reboot rather than `switch`, since the jump crosses a channel and a kernel on a legacy-BIOS machine.
+
+That file also carries the laptop's durable decisions (stateVersion pins, inlined GRUB boot config, no sops, no `btrfs-subvolumes.nix`, no `dns.nix`, no `nix-ld`) forward from the retired `t450s-rollout.md`. Read it before advising on anything t450s.
 
 ### 2. Restore .NET tooling on both hosts
 
@@ -194,6 +195,8 @@ Sequence when unblocking:
 ### 3. Upgrade to NixOS 26.11 / unstable
 
 The stated direction: move both hosts to 26.11 and lean on the unstable branch, carrying as few ties to older trees as possible.
+
+**Gated on item 1.** Do not start this until t450s is synced to the desktop (`t450s-sync.md`). Upgrading from two different starting states means any laptop breakage is ambiguous between "26.11 broke it" and "the laptop was already behind".
 
 Already done in service of this:
 - No rev pins anywhere in `flake.nix`; every input follows a branch.
