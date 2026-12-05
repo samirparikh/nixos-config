@@ -71,6 +71,26 @@ Comments in both files flag this dependency.
 
 Secrets are encrypted YAML files under `secrets/` using age key pinned in `.sops.yaml`. The sops module is imported in `hosts/nixos/default.nix` and secrets are declared there. Secret paths are accessed at runtime via `config.sops.secrets.<name>.path`. Never add plaintext values to any `.nix` file.
 
+**sops is desktop-only.** `t450s` imports `modules/services/dns-resolved.nix` instead of `dns.nix` and declares no secrets. `.sops.yaml` lists one recipient (`&nixos`), so the laptop cannot decrypt these files even if it imported the module — adding secrets there means adding its age key and running `sops updatekeys` on every file.
+
+There is exactly **one live secret**: `search_domain` (`secrets/search-domain.yaml`, also the `defaultSopsFile`), read by the `configure-search-domain` oneshot in `dns.nix` to write `/etc/systemd/resolved.conf.d/90-search-domain.conf`. `secrets/nextdns.yaml` is retained but **referenced by nothing** — see the NextDNS restore note in `dns.nix`.
+
+Declaring a secret is not free: sops-nix decrypts every declared secret into `/run/secrets` at boot regardless of whether anything reads it. Don't declare one until its consumer exists.
+
+To edit an encrypted file without an interactive `$EDITOR` — and without ever writing plaintext to disk — use `sops set` / `sops unset`, which rewrite in place:
+
+```bash
+SOPS_AGE_KEY_FILE=~/.config/sops/age/keys.txt sops unset secrets/nextdns.yaml '["example_key"]'
+```
+
+Verify a round-trip preserved the real values by comparing hashes rather than printing them:
+
+```bash
+sops -d --extract '["search_domain"]' secrets/search-domain.yaml | sha256sum
+```
+
+`sops.age.keyFile` points at `/home/samir/.config/sops/age/keys.txt` — *system* secrets keyed off the user's home. That works here only because `/home` is not a separate mount (it lives on the `@` subvolume of the LUKS root; only `~/Desktop`, `~/Documents`, `~/Music`, `~/Pictures`, `~/Videos` are separate subvolumes), so the key is readable by the time sops-nix activates. If secrets ever move to t450s, prefer `sops.age.sshKeyPaths = [ "/etc/ssh/ssh_host_ed25519_key" ]`, which decouples host secrets from the home layout.
+
 ### Backup
 
 `modules/services/btrbk.nix` defines two btrbk instances (daily/weekly) that snapshot btrfs subvolumes under `/mnt/btrfs-root` and push them to remote host `blbu` over SSH as root using key `/root/.ssh/btrbk_ed25519`. A wrapper script at `/etc/btrbk/btrbk-notify.sh` sends ntfy notifications around each run.
@@ -86,7 +106,7 @@ The following .NET-touching packages are commented out to avoid building `dotnet
   - `omnisharp-roslyn`, `netcoredbg`, `csharpier`, `dotnet-sdk_8`, `fsautocomplete`
   - The corresponding `vim.g.nix_*_bin` interpolations in the `nixPaths` let-binding are also stubbed to empty strings (otherwise the `${pkgs.X}` references keep those derivations in the closure even when not in `extraPackages`)
 
-**To restore:** uncomment the lines in both files and revert the `nixPaths` block in the neovim module back to its `${pkgs.X}/bin/Y` interpolations. Do this once `cache.nixos.org` has prebuilt the dotnet artifacts. Check substitutability with:
+**To restore:** uncomment the lines in both files and revert the three stubbed `vim.g.nix_*_bin` entries in the neovim module's `nixPaths` block back to their `${pkgs.X}/bin/Y` interpolations. Leave `nix_copilot_server_bin` alone — it lives in the same block but is unrelated to .NET and is *not* stubbed. Do this once `cache.nixos.org` has prebuilt the dotnet artifacts. Check substitutability with:
 
 ```bash
 nix-store --realise --dry-run $(nix eval --raw .#nixosConfigurations.nixos.config.system.build.toplevel.drvPath)
@@ -120,18 +140,30 @@ Kept here (rather than in a separate TODO file) so `CLAUDE.md`'s always-loaded c
 
 ### 1. Finish the 26.05 rollout on t450s
 
-**Status as of 2026-12-05: done on the desktop and merged to `main` (`fa3c1a6`). Only t450s is outstanding.**
+**Status as of 2026-12-05: the desktop is done, switched, and verified. Only t450s is outstanding.**
 
-What's complete:
-- `flake.nix` pinned to `nixos-26.05` and `home-manager/release-26.05`; inputs re-locked.
+What's complete on `nixos`:
+- `flake.nix` pinned to `nixos-26.05` and `home-manager/release-26.05`; inputs re-locked, and `flake.lock` is tracked again so the pin is real.
 - Both `nixosConfigurations` evaluate warning-free and build toplevel cleanly.
-- Desktop `nixos` is *running* 26.05 (`nixos-version` → `26.05.20261204.64ac961`).
+- Desktop is *running* 26.05 (`nixos-version` → `26.05.20261204.64ac961`) and has been `switch`ed onto all of the fixes below.
 - 26.05 deprecation warnings resolved by pinning the changed defaults explicitly: `programs.neovim.withRuby`/`withPython3` → `false` (no plugin uses those providers), `programs.firefox.configPath` → legacy `.mozilla/firefox`.
-- Runtime breakage from the bump fixed — see "26.05 runtime breakage" below.
+- Runtime breakage from the bump fixed — see "26.05 runtime breakage" above.
+- Dead sops config removed: the `nextdns_config` declaration and the sops-nix tutorial placeholders in `secrets/nextdns.yaml`.
+
+Post-switch verification that passed on the desktop, worth repeating on t450s:
+
+```bash
+nvim --headless -c 'qa'                      # zero output = treesitter + copilot OK
+git hist | head -3                           # the alias resolves
+systemctl is-active configure-search-domain  # active
+resolvectl domain                            # search domain still set
+test -e /run/secrets/search_domain; echo $?  # 0
+```
+
+`/run/secrets.d` is `root:keys` and `samir` is not in `keys`, so `ls /run/secrets` fails without sudo. Test individual paths by name instead — traverse (`--x`) is permitted.
 
 What's left:
-1. **A `switch` is pending on the desktop.** The neovim and git-alias fixes are committed but not activated; `~/.config/nvim/init.lua` and `~/.config/git/config` are store symlinks, so they still carry the broken versions until `sudo nixos-rebuild switch --flake .#nixos`.
-2. Rebuild and verify `t450s` on 26.05: `sudo nixos-rebuild boot --flake .#t450s`, reboot, confirm `nixos-version`. All the fixes below are in shared modules, so the laptop inherits them.
+1. Rebuild and verify `t450s` on 26.05: `sudo nixos-rebuild boot --flake .#t450s`, reboot, confirm `nixos-version`, then run the checks above (minus the sops one — the laptop has no secrets). Every fix is in a shared module, so the laptop inherits them all.
 
 ### 2. Restore .NET tooling on both hosts
 
