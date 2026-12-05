@@ -89,9 +89,22 @@ vim.keymap.set("n", "<leader>e", "<cmd>NvimTreeToggle<cr>", { desc = "Toggle fil
 -- ============================================================
 -- Treesitter
 -- ============================================================
-require("nvim-treesitter.configs").setup({
-  highlight = { enable = true },
-  indent = { enable = true },
+-- nvim-treesitter's `main` rewrite (nixpkgs 26.05) dropped the
+-- `nvim-treesitter.configs` module and its `setup{ highlight, indent }` API.
+-- Highlighting now comes from Neovim core via vim.treesitter.start(); indent
+-- is the plugin's only remaining (experimental) contribution. Parsers come
+-- from `nvim-treesitter.withAllGrammars` in default.nix, so there is nothing
+-- to install at runtime and no setup() call is needed.
+vim.api.nvim_create_autocmd("FileType", {
+  desc = "Enable treesitter highlight + indent for filetypes that have a parser",
+  callback = function(args)
+    -- Resolves the language from the buffer's filetype; errors when no parser
+    -- is available, which is the signal to leave this buffer on vim syntax.
+    if not pcall(vim.treesitter.start, args.buf) then
+      return
+    end
+    vim.bo[args.buf].indentexpr = "v:lua.require'nvim-treesitter'.indentexpr()"
+  end,
 })
 
 -- ============================================================
@@ -198,6 +211,13 @@ cmp.setup.cmdline("/", {
 -- Copilot
 -- ============================================================
 require("copilot").setup({
+  -- Use the nixpkgs-packaged copilot-language-server rather than letting the
+  -- plugin download one. With a readable custom path the `binary` backend
+  -- marks itself initialized and skips its fetch-from-GitHub path entirely.
+  server = {
+    type = "binary",
+    custom_server_filepath = vim.g.nix_copilot_server_bin,
+  },
   suggestion = {
     enabled = true,
     auto_trigger = true,

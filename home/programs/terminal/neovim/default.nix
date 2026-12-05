@@ -11,10 +11,17 @@ let
   # original interpolations once the multi-host refactor is verified, or
   # once cache.nixos.org publishes the artifacts. See also:
   # home/nixos/default.nix.
+  # copilot.lua expects to find `copilot/js/language-server.js` on the
+  # runtimepath, but the plugin's git tree ships an empty `deps/` — upstream
+  # vendors the server as a release artifact, and its `binary` backend
+  # otherwise downloads a zip from GitHub at runtime. Point it at the
+  # nixpkgs-packaged server instead, which keeps the whole thing offline and
+  # pins the server version alongside the plugin.
   nixPaths = ''
     vim.g.nix_omnisharp_bin   = ""
     vim.g.nix_netcoredbg_bin  = ""
     vim.g.nix_fsautocomplete_bin = ""
+    vim.g.nix_copilot_server_bin = "${pkgs.copilot-language-server}/bin/copilot-language-server"
   '';
 in
 {
