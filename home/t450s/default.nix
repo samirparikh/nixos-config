@@ -11,8 +11,10 @@
     ../programs/terminal/starship.nix
     ../programs/direnv.nix
 
-    # Catppuccin theming for fish/nvim/starship/tmux
+    # Catppuccin theming (only the starship port is enabled; see
+    # ../programs/catppuccin.nix and terminal/starship.nix)
     inputs.catppuccin.homeModules.catppuccin
+    ../programs/catppuccin.nix
   ];
 
   home.username = "samir";

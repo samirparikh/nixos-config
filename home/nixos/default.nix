@@ -19,6 +19,7 @@
 
     # Host-specific: catppuccin theme module
     inputs.catppuccin.homeModules.catppuccin
+    ../programs/catppuccin.nix
   ];
 
   home.username = "samir";
@@ -42,7 +43,6 @@
     sshfs
     htop
     qbittorrent
-    nodejs_22
     kdePackages.kclock
     weechat
     exercism

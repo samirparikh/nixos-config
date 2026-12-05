@@ -49,7 +49,6 @@ in
       ripgrep
       fd
       tree-sitter
-      nodejs_22
 
       # C/C++
       clang-tools

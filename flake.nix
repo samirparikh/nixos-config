@@ -14,12 +14,20 @@
     # Add NUR for Firefox extensions
     nur.url = "github:nix-community/NUR";
 
-    speedup.url = "github:samirparikh/speedup";
+    speedup = {
+      url = "github:samirparikh/speedup";
+      # Without this, speedup pulls its own nixpkgs (was nixos-25.11) into
+      # evaluation as a second full tree.
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
 
     catppuccin = {
-      # url = "github:catppuccin/nix";
-      url = "github:catppuccin/nix?rev=751b99dca72c7f9df5475c67dcf1059893564e32";
-      inputs.nixpkgs.follows = "nixpkgs";
+      url = "github:catppuccin/nix";
+      # Follows unstable, not `nixpkgs`: catppuccin's whiskers (the Rust theme
+      # renderer) uses a library feature that is still unstable in 26.05's
+      # rustc 1.95, so it fails to compile there. Unstable has 1.99. Only the
+      # theme-rendering derivations are affected, not the home-manager modules.
+      inputs.nixpkgs.follows = "nixpkgs-unstable";
     };
 
     sops-nix = {

@@ -41,13 +41,27 @@ This is a NixOS flake config for multiple hosts (x86_64-linux). Current hosts: `
 - **nixpkgs-unstable** exposed as `pkgs-unstable` for packages that need frequent updates (yt-dlp, opencode, chromium, etc.)
 - **home-manager** (release-26.05) integrated as a NixOS module, managing the `samir` user
 - **sops-nix** for secrets, encrypted with age at `~/.config/sops/age/keys.txt`
-- **catppuccin** theme module applied via home-manager
+- **catppuccin** theme module applied via home-manager. Note its `inputs.nixpkgs` follows **`nixpkgs-unstable`**, not `nixpkgs` — see "Input pins" below.
 
 `system.stateVersion` and `home.stateVersion` are deliberately *not* 26.05 — they are first-install pins, not running-version indicators. Current values: `nixos` 25.05/25.05, `t450s` 26.05/25.11. Never bump them as part of a channel upgrade.
 
 ### Reproducibility: flake.lock must stay tracked
 
 `.gitignore` carries a blanket `*.lock` with an explicit `!flake.lock` negation. **Do not remove that negation.** For a git flake, Nix only reads git-tracked files, so an ignored `flake.lock` is invisible: every `nix` invocation silently re-resolves all inputs to their current branch HEAD and the two hosts drift onto different nixpkgs revisions. The symptom is a `warning: updating lock file ...` block listing `Added input` for *every* input on an otherwise no-op command.
+
+The same rule bites any **new module file**: add it to git before `nix build`, or evaluation fails with `Path '...' in the repository is not tracked by Git`.
+
+### Input pins
+
+**There are no rev pins.** Every input follows a branch, so `nix flake update` moves all of them. Keep it that way — the goal is to minimise ties to older trees ahead of a 26.11/unstable move (open item 3). Before adding a `?rev=` or a hardcoded `hash`, record *why* in a comment, or the next reader has to rediscover it.
+
+Every input that can follow `nixpkgs` does, **except catppuccin**, which follows `nixpkgs-unstable`. That is deliberate: catppuccin's `whiskers` theme renderer uses the still-unstable Rust `map_or_default`, so it fails to compile against 26.05's rustc 1.95 (unstable has 1.99). Only catppuccin's theme-rendering derivations use that nixpkgs, not its home-manager modules. Revisit once the stable channel's rustc catches up — the failure is loud and immediate, so just flip the follows and build.
+
+Two global catppuccin toggles are pinned in `home/programs/catppuccin.nix` (imported by both hosts): `autoEnable = false`, `enable = true`. Upstream is mid-migration to `autoEnable` as the port auto-enrollment switch and `enable` as a global kill switch; setting both explicitly keeps the config's meaning stable when that flips. **Only the starship port is enabled** (`catppuccin.starship.enable` in `terminal/starship.nix`); every other port is off. If you change these, snapshot the per-port `catppuccin.<port>.enable` values before and after — the warning is easy to silence in a way that silently themes everything.
+
+Transitive leftovers, neither worth chasing: `flake-parts` (2024-12-04, via `nur`, lib-only) and `speedup` (your own flake — "stale" only because it has no newer commits).
+
+The one remaining hardcoded pin is the **copilot.lua overlay** below, which is a temporary workaround with its own removal test.
 
 ### Module wiring
 
@@ -71,6 +85,26 @@ Comments in both files flag this dependency.
 
 Secrets are encrypted YAML files under `secrets/` using age key pinned in `.sops.yaml`. The sops module is imported in `hosts/nixos/default.nix` and secrets are declared there. Secret paths are accessed at runtime via `config.sops.secrets.<name>.path`. Never add plaintext values to any `.nix` file.
 
+**sops is desktop-only.** `t450s` imports `modules/services/dns-resolved.nix` instead of `dns.nix` and declares no secrets. `.sops.yaml` lists one recipient (`&nixos`), so the laptop cannot decrypt these files even if it imported the module — adding secrets there means adding its age key and running `sops updatekeys` on every file.
+
+There is exactly **one live secret**: `search_domain` (`secrets/search-domain.yaml`, also the `defaultSopsFile`), read by the `configure-search-domain` oneshot in `dns.nix` to write `/etc/systemd/resolved.conf.d/90-search-domain.conf`. `secrets/nextdns.yaml` is retained but **referenced by nothing** — see the NextDNS restore note in `dns.nix`.
+
+Declaring a secret is not free: sops-nix decrypts every declared secret into `/run/secrets` at boot regardless of whether anything reads it. Don't declare one until its consumer exists.
+
+To edit an encrypted file without an interactive `$EDITOR` — and without ever writing plaintext to disk — use `sops set` / `sops unset`, which rewrite in place:
+
+```bash
+SOPS_AGE_KEY_FILE=~/.config/sops/age/keys.txt sops unset secrets/nextdns.yaml '["example_key"]'
+```
+
+Verify a round-trip preserved the real values by comparing hashes rather than printing them:
+
+```bash
+sops -d --extract '["search_domain"]' secrets/search-domain.yaml | sha256sum
+```
+
+`sops.age.keyFile` points at `/home/samir/.config/sops/age/keys.txt` — *system* secrets keyed off the user's home. That works here only because `/home` is not a separate mount (it lives on the `@` subvolume of the LUKS root; only `~/Desktop`, `~/Documents`, `~/Music`, `~/Pictures`, `~/Videos` are separate subvolumes), so the key is readable by the time sops-nix activates. If secrets ever move to t450s, prefer `sops.age.sshKeyPaths = [ "/etc/ssh/ssh_host_ed25519_key" ]`, which decouples host secrets from the home layout.
+
 ### Backup
 
 `modules/services/btrbk.nix` defines two btrbk instances (daily/weekly) that snapshot btrfs subvolumes under `/mnt/btrfs-root` and push them to remote host `blbu` over SSH as root using key `/root/.ssh/btrbk_ed25519`. A wrapper script at `/etc/btrbk/btrbk-notify.sh` sends ntfy notifications around each run.
@@ -86,7 +120,7 @@ The following .NET-touching packages are commented out to avoid building `dotnet
   - `omnisharp-roslyn`, `netcoredbg`, `csharpier`, `dotnet-sdk_8`, `fsautocomplete`
   - The corresponding `vim.g.nix_*_bin` interpolations in the `nixPaths` let-binding are also stubbed to empty strings (otherwise the `${pkgs.X}` references keep those derivations in the closure even when not in `extraPackages`)
 
-**To restore:** uncomment the lines in both files and revert the `nixPaths` block in the neovim module back to its `${pkgs.X}/bin/Y` interpolations. Do this once `cache.nixos.org` has prebuilt the dotnet artifacts. Check substitutability with:
+**To restore:** uncomment the lines in both files and revert the three stubbed `vim.g.nix_*_bin` entries in the neovim module's `nixPaths` block back to their `${pkgs.X}/bin/Y` interpolations. Leave `nix_copilot_server_bin` alone — it lives in the same block but is unrelated to .NET and is *not* stubbed. Do this once `cache.nixos.org` has prebuilt the dotnet artifacts. Check substitutability with:
 
 ```bash
 nix-store --realise --dry-run $(nix eval --raw .#nixosConfigurations.nixos.config.system.build.toplevel.drvPath)
@@ -120,18 +154,30 @@ Kept here (rather than in a separate TODO file) so `CLAUDE.md`'s always-loaded c
 
 ### 1. Finish the 26.05 rollout on t450s
 
-**Status as of 2026-12-05: done on the desktop and merged to `main` (`fa3c1a6`). Only t450s is outstanding.**
+**Status as of 2026-12-05: the desktop is done, switched, and verified. Only t450s is outstanding.**
 
-What's complete:
-- `flake.nix` pinned to `nixos-26.05` and `home-manager/release-26.05`; inputs re-locked.
+What's complete on `nixos`:
+- `flake.nix` pinned to `nixos-26.05` and `home-manager/release-26.05`; inputs re-locked, and `flake.lock` is tracked again so the pin is real.
 - Both `nixosConfigurations` evaluate warning-free and build toplevel cleanly.
-- Desktop `nixos` is *running* 26.05 (`nixos-version` → `26.05.20261204.64ac961`).
+- Desktop is *running* 26.05 (`nixos-version` → `26.05.20261204.64ac961`) and has been `switch`ed onto all of the fixes below.
 - 26.05 deprecation warnings resolved by pinning the changed defaults explicitly: `programs.neovim.withRuby`/`withPython3` → `false` (no plugin uses those providers), `programs.firefox.configPath` → legacy `.mozilla/firefox`.
-- Runtime breakage from the bump fixed — see "26.05 runtime breakage" below.
+- Runtime breakage from the bump fixed — see "26.05 runtime breakage" above.
+- Dead sops config removed: the `nextdns_config` declaration and the sops-nix tutorial placeholders in `secrets/nextdns.yaml`.
+
+Post-switch verification that passed on the desktop, worth repeating on t450s:
+
+```bash
+nvim --headless -c 'qa'                      # zero output = treesitter + copilot OK
+git hist | head -3                           # the alias resolves
+systemctl is-active configure-search-domain  # active
+resolvectl domain                            # search domain still set
+test -e /run/secrets/search_domain; echo $?  # 0
+```
+
+`/run/secrets.d` is `root:keys` and `samir` is not in `keys`, so `ls /run/secrets` fails without sudo. Test individual paths by name instead — traverse (`--x`) is permitted.
 
 What's left:
-1. **A `switch` is pending on the desktop.** The neovim and git-alias fixes are committed but not activated; `~/.config/nvim/init.lua` and `~/.config/git/config` are store symlinks, so they still carry the broken versions until `sudo nixos-rebuild switch --flake .#nixos`.
-2. Rebuild and verify `t450s` on 26.05: `sudo nixos-rebuild boot --flake .#t450s`, reboot, confirm `nixos-version`. All the fixes below are in shared modules, so the laptop inherits them.
+1. Rebuild and verify `t450s` on 26.05: `sudo nixos-rebuild boot --flake .#t450s`, reboot, confirm `nixos-version`, then run the checks above (minus the sops one — the laptop has no secrets). Every fix is in a shared module, so the laptop inherits them all.
 
 ### 2. Restore .NET tooling on both hosts
 
@@ -145,6 +191,23 @@ Sequence when unblocking:
 5. On t450s, the shared neovim module change alone re-enables .NET LSPs there; if you also want the Rider/SDK stack on the laptop, add those packages explicitly to `home/t450s/default.nix` (they were never in the laptop config).
 6. Rebuild both hosts.
 
-### 3. Drop the copilot.lua overlay
+### 3. Upgrade to NixOS 26.11 / unstable
+
+The stated direction: move both hosts to 26.11 and lean on the unstable branch, carrying as few ties to older trees as possible.
+
+Already done in service of this:
+- No rev pins anywhere in `flake.nix`; every input follows a branch.
+- `speedup` follows `nixpkgs`, so the lock no longer contains a `nixos-25.11` tree.
+- `nodejs_22` removed (it was a Copilot dependency that stopped being one when the server moved to the native `copilot-language-server` binary).
+- catppuccin unpinned from a ~14-month-old rev.
+
+Still to resolve before or during the move:
+1. **catppuccin follows `nixpkgs-unstable`** as a rustc workaround. On 26.11 check whether it can follow `nixpkgs` again — if the channel's rustc is ≥ the version that stabilised `map_or_default`, flip it and drop the comment.
+2. **The copilot.lua overlay** (item 4) is the last hardcoded `hash`. A channel bump may well regenerate the manifest and make it obsolete.
+3. **`nodejs_24`** in the closure is `uptime-kuma`'s dependency, not ours — nothing to do, but don't be surprised by it.
+4. **`.NET` (item 2)** should be re-checked as part of this; the 26.11 cache is another chance at prebuilt dotnet-vmr artifacts.
+5. Re-run the whole 26.05 playbook: expect a fresh crop of changed home-manager defaults (pin them explicitly) and of runtime-only breakage that a clean build won't catch. The "26.05 runtime breakage" section is the template for what to look for and how to verify.
+
+### 4. Drop the copilot.lua overlay
 
 Recheck periodically; see "Temporary: copilot.lua overlay" above.
