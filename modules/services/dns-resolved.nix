@@ -6,16 +6,16 @@
   # (those require sops and live in dns.nix for hosts that have it).
   services.resolved = {
     enable = true;
-    dnssec = "false";
-    fallbackDns = [];
-    extraConfig = ''
-      DNS=192.168.1.229
-      Domains=~.
-      DNSOverTLS=no
-      MulticastDNS=no
-      LLMNR=no
-      ResolveUnicastSingleLabel=no
-    '';
+    settings.Resolve = {
+      DNS = "192.168.1.229";
+      Domains = "~.";
+      DNSOverTLS = "no";
+      MulticastDNS = "no";
+      LLMNR = "no";
+      ResolveUnicastSingleLabel = "no";
+      DNSSEC = "false";
+      FallbackDNS = [];
+    };
   };
 
   networking.networkmanager = {

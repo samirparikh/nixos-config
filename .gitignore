@@ -1,3 +1,7 @@
 *.lock
+# flake.lock is the revision pin for every input — it must be tracked or each
+# `nix` invocation re-resolves all inputs to their latest HEAD and the two hosts
+# drift apart.
+!flake.lock
 result
 t450s-install.md

@@ -29,16 +29,25 @@ sudo btrbk -c /etc/btrbk/weekly.conf dryrun
 
 # Check backup timer status
 systemctl list-timers 'btrbk-*'
+
+# Surface evaluation warnings (deprecated options, changed defaults) without building
+nix eval --raw .#nixosConfigurations.nixos.config.system.build.toplevel.drvPath
 ```
 
 ## Architecture
 
-This is a NixOS flake config for multiple hosts (x86_64-linux). Current hosts: `nixos` (desktop) and `t450s` (ThinkPad laptop, stub — `hardware-configuration.nix` to be generated at install time). It uses:
-- **nixpkgs 25.11** as the stable channel
-- **nixpkgs-unstable** exposed as `pkgs-unstable` for packages that need frequent updates (yt-dlp, freetube, opencode, chromium, etc.)
-- **home-manager** (release-25.11) integrated as a NixOS module, managing the `samir` user
+This is a NixOS flake config for multiple hosts (x86_64-linux). Current hosts: `nixos` (desktop) and `t450s` (ThinkPad laptop, installed — `hardware-configuration.nix` is committed). It uses:
+- **nixpkgs 26.05** as the stable channel
+- **nixpkgs-unstable** exposed as `pkgs-unstable` for packages that need frequent updates (yt-dlp, opencode, chromium, etc.)
+- **home-manager** (release-26.05) integrated as a NixOS module, managing the `samir` user
 - **sops-nix** for secrets, encrypted with age at `~/.config/sops/age/keys.txt`
 - **catppuccin** theme module applied via home-manager
+
+`system.stateVersion` and `home.stateVersion` are deliberately *not* 26.05 — they are first-install pins, not running-version indicators. Current values: `nixos` 25.05/25.05, `t450s` 26.05/25.11. Never bump them as part of a channel upgrade.
+
+### Reproducibility: flake.lock must stay tracked
+
+`.gitignore` carries a blanket `*.lock` with an explicit `!flake.lock` negation. **Do not remove that negation.** For a git flake, Nix only reads git-tracked files, so an ignored `flake.lock` is invisible: every `nix` invocation silently re-resolves all inputs to their current branch HEAD and the two hosts drift onto different nixpkgs revisions. The symptom is a `warning: updating lock file ...` block listing `Added input` for *every* input on an otherwise no-op command.
 
 ### Module wiring
 
@@ -68,7 +77,7 @@ Secrets are encrypted YAML files under `secrets/` using age key pinned in `.sops
 
 ### Temporary: .NET tooling disabled
 
-The following .NET-touching packages are commented out to avoid building `dotnet-vmr-10.0.301` (and `10.0.9` transitively) from source, which has no binary cache on nixos-unstable and takes hours:
+The following .NET-touching packages are commented out to avoid building `dotnet-vmr-10.0.301` (and `10.0.9` transitively) from source, which had no binary cache on the nixpkgs pin at the time (then 25.11/unstable) and takes hours. Not yet re-checked against 26.05 — see open item 2.
 
 - `home/nixos/default.nix` (in `home.packages`):
   - `jetbrains.rider` — wraps `dotnet-sdk-10.0.301`, the actual root cause; verified via `nix why-depends`
@@ -77,7 +86,7 @@ The following .NET-touching packages are commented out to avoid building `dotnet
   - `omnisharp-roslyn`, `netcoredbg`, `csharpier`, `dotnet-sdk_8`, `fsautocomplete`
   - The corresponding `vim.g.nix_*_bin` interpolations in the `nixPaths` let-binding are also stubbed to empty strings (otherwise the `${pkgs.X}` references keep those derivations in the closure even when not in `extraPackages`)
 
-**To restore:** uncomment the lines in both files and revert the `nixPaths` block in the neovim module back to its `${pkgs.X}/bin/Y` interpolations. Plan to do this after the multi-host refactor is verified end-to-end, ideally when `cache.nixos.org` has prebuilt the dotnet artifacts. Check substitutability with:
+**To restore:** uncomment the lines in both files and revert the `nixPaths` block in the neovim module back to its `${pkgs.X}/bin/Y` interpolations. Do this once `cache.nixos.org` has prebuilt the dotnet artifacts. Check substitutability with:
 
 ```bash
 nix-store --realise --dry-run $(nix eval --raw .#nixosConfigurations.nixos.config.system.build.toplevel.drvPath)
@@ -85,39 +94,44 @@ nix-store --realise --dry-run $(nix eval --raw .#nixosConfigurations.nixos.confi
 
 If the output says "will be built", a source build is still required. If it says "will be fetched", the cache has it.
 
+**Caveat:** that check tells you nothing about the dotnet packages while they are still commented out — they aren't in the closure to be checked. Un-stub them *first*, then run it.
+
+### Temporary: copilot.lua overlay
+
+`flake.nix` carries an overlay re-pinning `vimPlugins.copilot-lua`. nixpkgs 26.05 records a hash for the `v2.0.4` tag that upstream force-pushed afterwards, so every fresh fetch fails. The overlay uses `vimPlugins.extend` (not `prev.vimPlugins // { ... }`) so dependents like `copilot-cmp` resolve through the overridden scope instead of pulling the stale derivation back in via the vim-plugin fixed point.
+
+**Remove it** once nixpkgs regenerates its vim-plugins manifest with the current upstream hash. Test by deleting the overlay and building toplevel; if the copilot-lua fetch succeeds, the overlay is obsolete.
+
 ## Open items / next session TODOs
 
-Two open workstreams to pick up in a future session. Kept here (rather than in a separate TODO file) so `CLAUDE.md`'s always-loaded context surfaces them at the start of every session.
+Kept here (rather than in a separate TODO file) so `CLAUDE.md`'s always-loaded context surfaces them at the start of every session.
 
-### 1. Restore .NET tooling on both hosts
+### 1. Land the 26.05 upgrade on `main`
 
-Blocked on `dotnet-vmr-10.0.301` (and 8.0.x, transitively) having no binary cache on the current nixpkgs pin. See the "Temporary: .NET tooling disabled" section above for the full list of packages to un-stub and the exact substitutability check to run.
+**Status as of 2026-12-05: the upgrade itself is done, but it is not on `main` yet.**
+
+What's complete:
+- `flake.nix` pinned to `nixos-26.05` and `home-manager/release-26.05`; inputs re-locked.
+- Both `nixosConfigurations` evaluate warning-free and build toplevel cleanly.
+- Desktop `nixos` is *running* 26.05 (`nixos-version` → `26.05.20261204.64ac961`).
+- 26.05 deprecation warnings resolved by pinning the changed defaults explicitly: `programs.neovim.withRuby`/`withPython3` → `false` (no plugin uses those providers), `programs.firefox.configPath` → legacy `.mozilla/firefox`.
+
+What's left:
+1. Rebuild and verify `t450s` on 26.05: `sudo nixos-rebuild boot --flake .#t450s`, reboot, confirm `nixos-version`.
+2. Merge branch `fixupdate` → `main`. It is 2 commits ahead (`816b351` upgrade, `5d84a46` copilot.lua overlay), plus the warning fixes. Everything 26.05 lives only on that branch.
+
+### 2. Restore .NET tooling on both hosts
+
+Blocked on `dotnet-vmr-10.0.301` (and 8.0.x, transitively) having no binary cache. **Not yet re-tested against 26.05** — the stable 26.05 cache may well have prebuilt these, which is what would unblock this. See "Temporary: .NET tooling disabled" above for the full list of packages to un-stub.
 
 Sequence when unblocking:
-1. Run the `nix-store --realise --dry-run` check above on the current flake pin. If any dotnet-vmr line shows `will be built`, stop — a source build is still required and we're not ready.
-2. If everything is `will be fetched`, restore the neovim `nixPaths` interpolations back to `${pkgs.omnisharp-roslyn}/bin/OmniSharp` etc., and uncomment the corresponding `extraPackages` entries in `home/programs/terminal/neovim/default.nix`.
+1. Un-stub the packages first (steps 2–3 below), *then* run the `nix-store --realise --dry-run` check. Running it while they're commented out proves nothing — they aren't in the closure.
+2. Restore the neovim `nixPaths` interpolations back to `${pkgs.omnisharp-roslyn}/bin/OmniSharp` etc., and uncomment the corresponding `extraPackages` entries in `home/programs/terminal/neovim/default.nix`.
 3. In `home/nixos/default.nix`, uncomment `jetbrains.rider`, `dotnet-sdk_10`, `netcoredbg`, `fantomas`.
-4. On t450s, the shared neovim module change alone re-enables .NET LSPs there; if you also want the Rider/SDK stack on the laptop, add those packages explicitly to `home/t450s/default.nix` (they were never in the laptop config).
-5. Rebuild both hosts.
+4. If any dotnet-vmr line shows `will be built`, revert and stop — a source build is still required and we're not ready.
+5. On t450s, the shared neovim module change alone re-enables .NET LSPs there; if you also want the Rider/SDK stack on the laptop, add those packages explicitly to `home/t450s/default.nix` (they were never in the laptop config).
+6. Rebuild both hosts.
 
-The 26.05 upgrade below may be what unblocks this — the 26.05 stable cache is likely to have prebuilt dotnet-vmr artifacts that unstable currently lacks.
+### 3. Drop the copilot.lua overlay
 
-### 2. Upgrade both hosts to NixOS 26.05
-
-Flake is currently pinned to `nixos-25.11` and `home-manager/release-25.11`. Target 26.05 for both.
-
-Changes required:
-- `flake.nix`: bump `nixpkgs.url` to `github:nixos/nixpkgs/nixos-26.05` and `home-manager.url` to `github:nix-community/home-manager/release-26.05`.
-- **Do NOT touch `system.stateVersion` on either host.** The value is a first-install pin, not a running-version indicator; upgrading nixpkgs doesn't change it. Same rule for `home.stateVersion`. Both are correct as-is.
-- Run `nix flake update` to refresh dependent inputs against the new nixpkgs.
-- Verify inputs still work with 26.05: `catppuccin` (rev-pinned, should be fine), `sops-nix`, `nur`, `speedup`.
-
-Verification approach:
-1. Build on the desktop first (bigger blast radius): `nix build .#nixosConfigurations.nixos.config.system.build.toplevel` — pure build, no activation. If it succeeds, run the substitutability check to be sure nothing surprising will source-build.
-2. If clean, `sudo nixos-rebuild boot --flake .#nixos` and reboot.
-3. Then t450s: same sequence, `.#t450s`.
-
-Watch for:
-- Modules that changed defaults between 25.11 and 26.05. `stateVersion` gates in module code should preserve old semantics for stateful services, but new modules may add options.
-- Any input that lags 26.05 support. Home-manager's `release-26.05` branch always exists but may lag a few days on release day; nixos-26.05 came out May 2026 so this shouldn't matter.
-- .NET binary cache status — if fetched, this upgrade doubles as unblocking item 1 above.
+Recheck periodically; see "Temporary: copilot.lua overlay" above.
