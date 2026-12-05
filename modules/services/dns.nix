@@ -3,15 +3,27 @@
 {
   environment.systemPackages = with pkgs; [ nextdns ];
 
-  services.nextdns = {
-    enable = false;
-    arguments = [
-      "-config-file"
-      config.sops.secrets.nextdns_config.path
-      "-cache-size"
-      "10MB"
-    ];
-  };
+  # NextDNS is superseded by the AdGuard Home pin below and has been disabled
+  # since before the 26.05 upgrade. Commented out rather than deleted because
+  # `arguments` referenced `config.sops.secrets.nextdns_config.path`, which
+  # forced the secret to be declared and decrypted into /run/secrets on every
+  # boot with nothing reading it.
+  #
+  # To restore: uncomment this block, re-add to hosts/nixos/default.nix
+  #   secrets.nextdns_config.sopsFile = ../../secrets/nextdns.yaml;
+  # (the explicit sopsFile is required now that defaultSopsFile points at
+  # search-domain.yaml), and set services.resolved.settings.Resolve.DNS below
+  # back to 127.0.0.1.
+  #
+  # services.nextdns = {
+  #   enable = true;
+  #   arguments = [
+  #     "-config-file"
+  #     config.sops.secrets.nextdns_config.path
+  #     "-cache-size"
+  #     "10MB"
+  #   ];
+  # };
 
   # DNS Configuration
   #

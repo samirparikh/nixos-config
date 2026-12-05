@@ -93,13 +93,15 @@
   ];
 
   sops = {
-    defaultSopsFile = ../../secrets/nextdns.yaml;
+    defaultSopsFile = ../../secrets/search-domain.yaml;
     age.keyFile = "/home/samir/.config/sops/age/keys.txt";
 
-    secrets.nextdns_config = {};
-    secrets.search_domain = {
-      sopsFile = ../../secrets/search-domain.yaml;
-    };
+    # nextdns_config was dropped here: its only consumer is the disabled
+    # services.nextdns block in modules/services/dns.nix, so it was being
+    # decrypted into /run/secrets on every boot for nothing. secrets/nextdns.yaml
+    # is kept (still holding the real config) so re-enabling is a two-line change
+    # — see the restore note in dns.nix.
+    secrets.search_domain = {};
   };
 
   # Environment variables
