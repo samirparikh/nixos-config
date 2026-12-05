@@ -97,6 +97,6 @@ in
       nvim-nio
     ];
 
-    extraLuaConfig = nixPaths + builtins.readFile ./init.lua;
+    initLua = nixPaths + builtins.readFile ./init.lua;
   };
 }
