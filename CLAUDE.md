@@ -100,25 +100,38 @@ If the output says "will be built", a source build is still required. If it says
 
 `flake.nix` carries an overlay re-pinning `vimPlugins.copilot-lua`. nixpkgs 26.05 records a hash for the `v2.0.4` tag that upstream force-pushed afterwards, so every fresh fetch fails. The overlay uses `vimPlugins.extend` (not `prev.vimPlugins // { ... }`) so dependents like `copilot-cmp` resolve through the overridden scope instead of pulling the stale derivation back in via the vim-plugin fixed point.
 
-**Remove it** once nixpkgs regenerates its vim-plugins manifest with the current upstream hash. Test by deleting the overlay and building toplevel; if the copilot-lua fetch succeeds, the overlay is obsolete.
+**Remove it** once nixpkgs regenerates its vim-plugins manifest with the current upstream hash. Test by deleting the overlay and building toplevel; if the copilot-lua fetch succeeds, the overlay is obsolete. Removing the overlay does *not* remove the language-server wiring below — they are separate problems that happen to touch the same plugin.
+
+### 26.05 runtime breakage
+
+Three things broke at *runtime* rather than at eval, so a clean `nix build` said nothing about them. All are fixed; the notes are here to stop them being reintroduced.
+
+**Do not use `require("nvim-treesitter.configs")`.** nixpkgs 26.05 ships nvim-treesitter from the rewritten `main` branch, which deleted that module and the `setup{ highlight, indent }` API. Highlighting is now Neovim core's (`vim.treesitter.start()`); indent is the plugin's only remaining contribution (`require('nvim-treesitter').indentexpr()`). `init.lua` wires both from one `FileType` autocommand. `vimPlugins.nvim-treesitter-legacy` exists in nixpkgs if the old API is ever needed, but prefer the new one.
+
+Note that `nvim-treesitter.withAllGrammars` has the **same `outPath`** as the bare plugin and contains no `parser/` directory — `withPlugins` only sets `passthru.dependencies`, and parsers arrive as separate runtimepath entries. This looks broken and is not; verify with `nvim --headless -c 'lua print(#vim.api.nvim_get_runtime_file("parser/*.so", true))'` (expect ~333), not by inspecting the store path.
+
+**copilot.lua needs an explicit server path.** It looks for `copilot/js/language-server.js` on the runtimepath, but upstream vendors the server as a release artifact and ships an empty `deps/` in git — so no `fetchFromGitHub`-based package can ever contain it, and the plugin's fallback tries to download a zip from GitHub into its own read-only store path. `home/programs/terminal/neovim/default.nix` injects `pkgs.copilot-language-server` via the `nixPaths` vim-global block, and `init.lua` selects `server.type = "binary"` with `custom_server_filepath`. That combination makes `binary.setup()` mark itself initialized, which makes `init()` early-return before the download.
+
+**Check `git --list-cmds=builtins` before adding a git alias.** git 2.54 added a builtin `git history` (`reword`/`split`), which silently shadowed the `history` alias — builtins always win and git emits no warning. The alias is now `hist`.
 
 ## Open items / next session TODOs
 
 Kept here (rather than in a separate TODO file) so `CLAUDE.md`'s always-loaded context surfaces them at the start of every session.
 
-### 1. Land the 26.05 upgrade on `main`
+### 1. Finish the 26.05 rollout on t450s
 
-**Status as of 2026-12-05: the upgrade itself is done, but it is not on `main` yet.**
+**Status as of 2026-12-05: done on the desktop and merged to `main` (`fa3c1a6`). Only t450s is outstanding.**
 
 What's complete:
 - `flake.nix` pinned to `nixos-26.05` and `home-manager/release-26.05`; inputs re-locked.
 - Both `nixosConfigurations` evaluate warning-free and build toplevel cleanly.
 - Desktop `nixos` is *running* 26.05 (`nixos-version` → `26.05.20261204.64ac961`).
 - 26.05 deprecation warnings resolved by pinning the changed defaults explicitly: `programs.neovim.withRuby`/`withPython3` → `false` (no plugin uses those providers), `programs.firefox.configPath` → legacy `.mozilla/firefox`.
+- Runtime breakage from the bump fixed — see "26.05 runtime breakage" below.
 
 What's left:
-1. Rebuild and verify `t450s` on 26.05: `sudo nixos-rebuild boot --flake .#t450s`, reboot, confirm `nixos-version`.
-2. Merge branch `fixupdate` → `main`. It is 2 commits ahead (`816b351` upgrade, `5d84a46` copilot.lua overlay), plus the warning fixes. Everything 26.05 lives only on that branch.
+1. **A `switch` is pending on the desktop.** The neovim and git-alias fixes are committed but not activated; `~/.config/nvim/init.lua` and `~/.config/git/config` are store symlinks, so they still carry the broken versions until `sudo nixos-rebuild switch --flake .#nixos`.
+2. Rebuild and verify `t450s` on 26.05: `sudo nixos-rebuild boot --flake .#t450s`, reboot, confirm `nixos-version`. All the fixes below are in shared modules, so the laptop inherits them.
 
 ### 2. Restore .NET tooling on both hosts
 
