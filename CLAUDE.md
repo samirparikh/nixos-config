@@ -53,7 +53,7 @@ The same rule bites any **new module file**: add it to git before `nix build`, o
 
 ### Input pins
 
-**There are no rev pins.** Every input follows a branch, so `nix flake update` moves all of them. Keep it that way — the goal is to minimise ties to older trees ahead of a 26.11/unstable move (open item 2). Before adding a `?rev=` or a hardcoded `hash`, record *why* in a comment, or the next reader has to rediscover it.
+**There are no rev pins.** Every input follows a branch, so `nix flake update` moves all of them. Keep it that way — the goal is to minimise ties to older trees. Before adding a `?rev=` or a hardcoded `hash`, record *why* in a comment, or the next reader has to rediscover it.
 
 Every input follows `nixpkgs`. Catppuccin used to follow `nixpkgs-unstable` as a rustc workaround — its `whiskers` theme renderer required a Rust feature stabilised only in 1.99, which 26.05's 1.95 lacked — but 26.11 ships 1.99.1, so the follows was flipped back.
 
@@ -167,17 +167,21 @@ Sequence when unblocking:
 5. On t450s, the shared neovim module change alone re-enables .NET LSPs there; if you also want the Rider/SDK stack on the laptop, add those packages explicitly to `home/t450s/default.nix` (they were never in the laptop config).
 6. Rebuild both hosts.
 
-### 2. Upgrade to NixOS 26.11 / unstable
+### 2. Rebuild `nixos` on 26.11
 
-The stated direction: move both hosts to 26.11 and lean on the unstable branch, carrying as few ties to older trees as possible.
+`flake.nix` is pinned to 26.11 and the laptop has been rebuilt and verified against it (2026-12-12). The desktop has not been rebuilt yet, so the two hosts are once again on different running channels — the same split that made the 26.05 bump awkward.
 
-Already done in service of this:
-- No rev pins anywhere in `flake.nix`; every input follows a branch.
-- `speedup` follows `nixpkgs`, so the lock no longer contains a `nixos-25.11` tree.
-- `nodejs_22` removed (it was a Copilot dependency that stopped being one when the server moved to the native `copilot-language-server` binary).
-- catppuccin unpinned from a ~14-month-old rev.
+To finish, on the desktop:
 
-Still to resolve before or during the move:
-1. **`nodejs_24`** in the closure is `uptime-kuma`'s dependency, not ours — nothing to do, but don't be surprised by it.
-2. **`.NET` (item 1)** should be re-checked as part of this; the 26.11 cache is another chance at prebuilt dotnet-vmr artifacts.
-3. Re-run the whole 26.05 playbook: expect a fresh crop of changed home-manager defaults (pin them explicitly) and of runtime-only breakage that a clean build won't catch. The "26.05 runtime breakage" section is the template for what to look for and how to verify.
+```bash
+cd ~/nixos-config && git pull
+nix build .#nixosConfigurations.nixos.config.system.build.toplevel
+sudo nixos-rebuild boot --flake .#nixos
+sudo reboot
+```
+
+Use `boot` (not `switch`) — the jump crosses a channel. The desktop's bootloader is UEFI + systemd-boot, so a bad activation just means picking the previous entry at boot.
+
+After reboot, repeat the t450s verification playbook (nvim headless, `git hist`, `systemctl --failed`, tailscale/DNS/bluetooth). The one 26.11 eval-time assertion both hosts shared is the Mullvad daemon/GUI split; that fix is already in-tree (see `modules/services/services.nix`), so the desktop rebuild should not re-encounter it. `.NET` (item 1) can ride this rebuild — un-stub first, run the cache dry-run, revert if anything shows "will be built".
+
+Separately, "leaning further on `nixpkgs-unstable`" was the longer-term framing on the original item. Nothing concrete has happened there beyond already being branch-pinned (which makes a flip trivial if it's ever wanted). Not tracked here as a live TODO.
