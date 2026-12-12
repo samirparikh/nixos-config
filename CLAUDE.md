@@ -53,7 +53,7 @@ The same rule bites any **new module file**: add it to git before `nix build`, o
 
 ### Input pins
 
-**There are no rev pins.** Every input follows a branch, so `nix flake update` moves all of them. Keep it that way — the goal is to minimise ties to older trees ahead of a 26.11/unstable move (open item 3). Before adding a `?rev=` or a hardcoded `hash`, record *why* in a comment, or the next reader has to rediscover it.
+**There are no rev pins.** Every input follows a branch, so `nix flake update` moves all of them. Keep it that way — the goal is to minimise ties to older trees ahead of a 26.11/unstable move (open item 2). Before adding a `?rev=` or a hardcoded `hash`, record *why* in a comment, or the next reader has to rediscover it.
 
 Every input that can follow `nixpkgs` does, **except catppuccin**, which follows `nixpkgs-unstable`. That is deliberate: catppuccin's `whiskers` theme renderer uses the still-unstable Rust `map_or_default`, so it fails to compile against 26.05's rustc 1.95 (unstable has 1.99). Only catppuccin's theme-rendering derivations use that nixpkgs, not its home-manager modules. Revisit once the stable channel's rustc catches up — the failure is loud and immediate, so just flip the follows and build.
 
@@ -109,9 +109,20 @@ sops -d --extract '["search_domain"]' secrets/search-domain.yaml | sha256sum
 
 `modules/services/btrbk.nix` defines two btrbk instances (daily/weekly) that snapshot btrfs subvolumes under `/mnt/btrfs-root` and push them to remote host `blbu` over SSH as root using key `/root/.ssh/btrbk_ed25519`. A wrapper script at `/etc/btrbk/btrbk-notify.sh` sends ntfy notifications around each run.
 
+### t450s divergences
+
+The laptop deliberately diverges from the desktop in a handful of places. These are intentional and have cost real debugging to establish — do not mechanically erase them.
+
+- **`system.stateVersion = "26.05"`** (`hosts/t450s/default.nix`) and **`home.stateVersion = "25.11"`** (`home/t450s/default.nix`). First-install pins, not running-version indicators. **Never bump them**, including through channel upgrades. The desktop's differing values (25.05/25.05) are equally correct.
+- **Boot config is inlined, not shared.** The laptop is legacy BIOS with GRUB on `/dev/sda`, single ext4 partition, no LUKS. **Do not import `modules/system/boot-uefi.nix` on t450s** — it would try to take over EFI. The shared `modules/system/kernel.nix` (`boot.kernelPackages = pkgs.linuxPackages_latest`) is imported on both hosts; it is what used to be bundled with the loader in the old `boot.nix`.
+- **`sops-nix` and secrets stay off t450s.** See "Secrets" above.
+- **`btrfs-subvolumes.nix` stays off t450s** — hardcoded to the desktop's btrfs UUID, and its tmpfiles rules create `~/Desktop`, `~/Documents` etc. that the ext4 laptop does not need.
+- **`dns.nix` stays off t450s.** It installs the `nextdns` package and the `configure-search-domain` oneshot that depends on sops. The laptop imports `modules/services/dns-resolved.nix` instead, which pins DNS to AdGuard over the tailnet (`100.96.175.20`) rather than the LAN IP (`192.168.1.229`) — reachable from every network at the cost of a hard dependency on Tailscale being up.
+- **`nix-ld` stays off t450s** until something actually needs to run a non-nixpkgs dynamically linked binary there.
+
 ### Temporary: .NET tooling disabled
 
-The following .NET-touching packages are commented out to avoid building `dotnet-vmr-10.0.301` (and `10.0.9` transitively) from source, which had no binary cache on the nixpkgs pin at the time (then 25.11/unstable) and takes hours. Not yet re-checked against 26.05 — see open item 2.
+The following .NET-touching packages are commented out to avoid building `dotnet-vmr-10.0.301` (and `10.0.9` transitively) from source, which had no binary cache on the nixpkgs pin at the time (then 25.11/unstable) and takes hours. Not yet re-checked against 26.05 — see open item 1.
 
 - `home/nixos/default.nix` (in `home.packages`):
   - `jetbrains.rider` — wraps `dotnet-sdk-10.0.301`, the actual root cause; verified via `nix why-depends`
@@ -152,35 +163,7 @@ Note that `nvim-treesitter.withAllGrammars` has the **same `outPath`** as the ba
 
 Kept here (rather than in a separate TODO file) so `CLAUDE.md`'s always-loaded context surfaces them at the start of every session.
 
-### 1. Finish the 26.05 rollout on t450s
-
-**Status as of 2026-12-05: the desktop is done, switched, and verified. Only t450s is outstanding.**
-
-What's complete on `nixos`:
-- `flake.nix` pinned to `nixos-26.05` and `home-manager/release-26.05`; inputs re-locked, and `flake.lock` is tracked again so the pin is real.
-- Both `nixosConfigurations` evaluate warning-free and build toplevel cleanly.
-- Desktop is *running* 26.05 (`nixos-version` → `26.05.20261204.64ac961`) and has been `switch`ed onto all of the fixes below.
-- 26.05 deprecation warnings resolved by pinning the changed defaults explicitly: `programs.neovim.withRuby`/`withPython3` → `false` (no plugin uses those providers), `programs.firefox.configPath` → legacy `.mozilla/firefox`.
-- Runtime breakage from the bump fixed — see "26.05 runtime breakage" above.
-- Dead sops config removed: the `nextdns_config` declaration and the sops-nix tutorial placeholders in `secrets/nextdns.yaml`.
-
-Post-switch verification that passed on the desktop, worth repeating on t450s:
-
-```bash
-nvim --headless -c 'qa'                      # zero output = treesitter + copilot OK
-git hist | head -3                           # the alias resolves
-systemctl is-active configure-search-domain  # active
-resolvectl domain                            # search domain still set
-test -e /run/secrets/search_domain; echo $?  # 0
-```
-
-`/run/secrets.d` is `root:keys` and `samir` is not in `keys`, so `ls /run/secrets` fails without sudo. Test individual paths by name instead — traverse (`--x`) is permitted.
-
-What's left: **see `t450s-sync.md`** — the phased plan for bringing the laptop to the desktop's state, which must happen before item 3. Short version: the laptop's config is already near-identical and `.#t450s` builds warning-free; it has simply never been rebuilt since the 26.05 bump. Use `nixos-rebuild boot` + reboot rather than `switch`, since the jump crosses a channel and a kernel on a legacy-BIOS machine.
-
-That file also carries the laptop's durable decisions (stateVersion pins, inlined GRUB boot config, no sops, no `btrfs-subvolumes.nix`, no `dns.nix`, no `nix-ld`) forward from the retired `t450s-rollout.md`. Read it before advising on anything t450s.
-
-### 2. Restore .NET tooling on both hosts
+### 1. Restore .NET tooling on both hosts
 
 Blocked on `dotnet-vmr-10.0.301` (and 8.0.x, transitively) having no binary cache. **Not yet re-tested against 26.05** — the stable 26.05 cache may well have prebuilt these, which is what would unblock this. See "Temporary: .NET tooling disabled" above for the full list of packages to un-stub.
 
@@ -192,11 +175,9 @@ Sequence when unblocking:
 5. On t450s, the shared neovim module change alone re-enables .NET LSPs there; if you also want the Rider/SDK stack on the laptop, add those packages explicitly to `home/t450s/default.nix` (they were never in the laptop config).
 6. Rebuild both hosts.
 
-### 3. Upgrade to NixOS 26.11 / unstable
+### 2. Upgrade to NixOS 26.11 / unstable
 
 The stated direction: move both hosts to 26.11 and lean on the unstable branch, carrying as few ties to older trees as possible.
-
-**Gated on item 1.** Do not start this until t450s is synced to the desktop (`t450s-sync.md`). Upgrading from two different starting states means any laptop breakage is ambiguous between "26.11 broke it" and "the laptop was already behind".
 
 Already done in service of this:
 - No rev pins anywhere in `flake.nix`; every input follows a branch.
@@ -206,11 +187,11 @@ Already done in service of this:
 
 Still to resolve before or during the move:
 1. **catppuccin follows `nixpkgs-unstable`** as a rustc workaround. On 26.11 check whether it can follow `nixpkgs` again — if the channel's rustc is ≥ the version that stabilised `map_or_default`, flip it and drop the comment.
-2. **The copilot.lua overlay** (item 4) is the last hardcoded `hash`. A channel bump may well regenerate the manifest and make it obsolete.
+2. **The copilot.lua overlay** (item 3) is the last hardcoded `hash`. A channel bump may well regenerate the manifest and make it obsolete.
 3. **`nodejs_24`** in the closure is `uptime-kuma`'s dependency, not ours — nothing to do, but don't be surprised by it.
-4. **`.NET` (item 2)** should be re-checked as part of this; the 26.11 cache is another chance at prebuilt dotnet-vmr artifacts.
+4. **`.NET` (item 1)** should be re-checked as part of this; the 26.11 cache is another chance at prebuilt dotnet-vmr artifacts.
 5. Re-run the whole 26.05 playbook: expect a fresh crop of changed home-manager defaults (pin them explicitly) and of runtime-only breakage that a clean build won't catch. The "26.05 runtime breakage" section is the template for what to look for and how to verify.
 
-### 4. Drop the copilot.lua overlay
+### 3. Drop the copilot.lua overlay
 
 Recheck periodically; see "Temporary: copilot.lua overlay" above.
