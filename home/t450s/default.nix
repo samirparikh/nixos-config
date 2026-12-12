@@ -30,6 +30,7 @@
     ffmpeg
     pv
     sshfs
+    dig
     tor-browser
     exercism
     easyeffects
