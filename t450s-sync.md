@@ -181,10 +181,13 @@ cost real debugging to establish.
 - **`btrfs-subvolumes.nix` stays off t450s** — hardcoded to the desktop's
   btrfs UUID, and its tmpfiles rules create `~/Desktop`, `~/Documents` etc.
   that the ext4 laptop does not need.
-- **`dns.nix` stays off t450s** — it pins the LAN AdGuard box
-  (`192.168.1.229`) and installs firewall rules that break DNS on any
-  non-home network. The laptop imports `dns-resolved.nix` instead, which is
-  the portable subset.
+- **`dns.nix` stays off t450s.** It additionally installs the `nextdns`
+  package and declares the `configure-search-domain` oneshot that depends on
+  sops. The laptop imports `dns-resolved.nix` instead — same AdGuard pin and
+  same firewall posture, minus those two sops-coupled pieces. `dns-resolved.nix`
+  pins DNS to AdGuard's **tailnet** IP (`100.96.175.20`), not the LAN IP, so
+  AdGuard is reachable from every network at the cost of a hard dependency on
+  Tailscale being up.
 - **`nix-ld` stays off t450s** until something actually needs to run a
   non-nixpkgs dynamically linked binary there.
 

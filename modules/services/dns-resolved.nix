@@ -1,13 +1,16 @@
 { ... }:
 
 {
-  # DNS via systemd-resolved, pointing all queries to AdGuard Home.
+  # DNS via systemd-resolved, pointing all queries to AdGuard Home over
+  # Tailscale. Using the tailnet IP (not the LAN IP) keeps AdGuard reachable
+  # from every network the laptop connects to, at the cost of a hard
+  # dependency on Tailscale being up.
   # Does not include the nextdns or search-domain-from-secret services
   # (those require sops and live in dns.nix for hosts that have it).
   services.resolved = {
     enable = true;
     settings.Resolve = {
-      DNS = "192.168.1.229";
+      DNS = "100.96.175.20";
       Domains = "~.";
       DNSOverTLS = "no";
       MulticastDNS = "no";
@@ -30,7 +33,7 @@
   #
   # Approved resolvers:
   # - Local stub (127.0.0.0/8) so apps can talk to systemd-resolved
-  # - AdGuard Home (192.168.1.229) for your LAN DNS
+  # - AdGuard Home over Tailscale (100.96.175.20) — reachable from any network
   # - Tailscale MagicDNS (100.100.100.100) for *.ts.net resolution
   # - Mullvad DNS (10.64.0.1) ONLY when egressing wg0-mullvad
   # - Optional: Mullvad "all filters" DNS (100.64.0.31) ONLY on wg0-mullvad
@@ -63,9 +66,9 @@
       add_ipt_rule iptables insert OUTPUT -p udp --dport 53 -d 127.0.0.0/8 -j ACCEPT
       add_ipt_rule iptables insert OUTPUT -p tcp --dport 53 -d 127.0.0.0/8 -j ACCEPT
 
-      # Allow DNS to AdGuard Home (LAN)
-      add_ipt_rule iptables insert OUTPUT -p udp --dport 53 -d 192.168.1.229 -j ACCEPT
-      add_ipt_rule iptables insert OUTPUT -p tcp --dport 53 -d 192.168.1.229 -j ACCEPT
+      # Allow DNS to AdGuard Home over Tailscale
+      add_ipt_rule iptables insert OUTPUT -p udp --dport 53 -d 100.96.175.20 -j ACCEPT
+      add_ipt_rule iptables insert OUTPUT -p tcp --dport 53 -d 100.96.175.20 -j ACCEPT
 
       # Allow DNS to Tailscale MagicDNS
       add_ipt_rule iptables insert OUTPUT -p udp --dport 53 -d 100.100.100.100 -j ACCEPT
@@ -102,8 +105,8 @@
       del_ipt_rule iptables OUTPUT -p udp --dport 53 -d 127.0.0.0/8 -j ACCEPT
       del_ipt_rule iptables OUTPUT -p tcp --dport 53 -d 127.0.0.0/8 -j ACCEPT
 
-      del_ipt_rule iptables OUTPUT -p udp --dport 53 -d 192.168.1.229 -j ACCEPT
-      del_ipt_rule iptables OUTPUT -p tcp --dport 53 -d 192.168.1.229 -j ACCEPT
+      del_ipt_rule iptables OUTPUT -p udp --dport 53 -d 100.96.175.20 -j ACCEPT
+      del_ipt_rule iptables OUTPUT -p tcp --dport 53 -d 100.96.175.20 -j ACCEPT
 
       del_ipt_rule iptables OUTPUT -p udp --dport 53 -d 100.100.100.100 -j ACCEPT
       del_ipt_rule iptables OUTPUT -p tcp --dport 53 -d 100.100.100.100 -j ACCEPT
