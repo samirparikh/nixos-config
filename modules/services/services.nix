@@ -15,8 +15,11 @@
   # allow incoming TCP connections to port 8000
   # networking.firewall.allowedTCPPorts = [ 8000 ];
 
+  # 26.11 split the Mullvad daemon out of `pkgs.mullvad-vpn` (which now
+  # contains only the GUI). The module default pulls in the daemon;
+  # gui.enable brings the GUI back alongside it.
   services.mullvad-vpn = {
     enable = true;
-    package = pkgs.mullvad-vpn;
+    gui.enable = true;
   };
 }
