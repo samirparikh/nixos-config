@@ -37,9 +37,9 @@ nix eval --raw .#nixosConfigurations.nixos.config.system.build.toplevel.drvPath
 ## Architecture
 
 This is a NixOS flake config for multiple hosts (x86_64-linux). Current hosts: `nixos` (desktop) and `t450s` (ThinkPad laptop, installed — `hardware-configuration.nix` is committed). It uses:
-- **nixpkgs 26.05** as the stable channel
+- **nixpkgs 26.11** as the stable channel
 - **nixpkgs-unstable** exposed as `pkgs-unstable` for packages that need frequent updates (yt-dlp, opencode, chromium, etc.)
-- **home-manager** (release-26.05) integrated as a NixOS module, managing the `samir` user
+- **home-manager** (release-26.11) integrated as a NixOS module, managing the `samir` user
 - **sops-nix** for secrets, encrypted with age at `~/.config/sops/age/keys.txt`
 - **catppuccin** theme module applied via home-manager.
 
@@ -120,7 +120,7 @@ The laptop deliberately diverges from the desktop in a handful of places. These 
 
 ### Temporary: .NET tooling disabled
 
-The following .NET-touching packages are commented out to avoid building `dotnet-vmr-10.0.301` (and `10.0.9` transitively) from source, which had no binary cache on the nixpkgs pin at the time (then 25.11/unstable) and takes hours. Not yet re-checked against 26.05 — see open item 1.
+The following .NET-touching packages are commented out to avoid building `dotnet-vmr-10.0.301` (and `10.0.9` transitively) from source, which had no binary cache on the nixpkgs pin at the time (then 25.11/unstable) and takes hours. Not yet re-checked against 26.11 — see open item 1.
 
 - `home/nixos/default.nix` (in `home.packages`):
   - `jetbrains.rider` — wraps `dotnet-sdk-10.0.301`, the actual root cause; verified via `nix why-depends`
@@ -157,7 +157,7 @@ Kept here (rather than in a separate TODO file) so `CLAUDE.md`'s always-loaded c
 
 ### 1. Restore .NET tooling on both hosts
 
-Blocked on `dotnet-vmr-10.0.301` (and 8.0.x, transitively) having no binary cache. **Not yet re-tested against 26.05** — the stable 26.05 cache may well have prebuilt these, which is what would unblock this. See "Temporary: .NET tooling disabled" above for the full list of packages to un-stub.
+Blocked on `dotnet-vmr-10.0.301` (and 8.0.x, transitively) having no binary cache. **Not yet re-tested against 26.11** — the 26.11 cache may well have prebuilt these, which is what would unblock this. See "Temporary: .NET tooling disabled" above for the full list of packages to un-stub.
 
 Sequence when unblocking:
 1. Un-stub the packages first (steps 2–3 below), *then* run the `nix-store --realise --dry-run` check. Running it while they're commented out proves nothing — they aren't in the closure.
