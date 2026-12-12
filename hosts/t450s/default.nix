@@ -3,6 +3,7 @@
 {
   imports = [
     ./hardware-configuration.nix
+    ../../modules/system/kernel.nix
     ../../modules/system/networking.nix
     ../../modules/system/security.nix
     ../../modules/system/users.nix
