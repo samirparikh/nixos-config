@@ -23,11 +23,7 @@
 
     catppuccin = {
       url = "github:catppuccin/nix";
-      # Follows unstable, not `nixpkgs`: catppuccin's whiskers (the Rust theme
-      # renderer) uses a library feature that is still unstable in 26.05's
-      # rustc 1.95, so it fails to compile there. Unstable has 1.99. Only the
-      # theme-rendering derivations are affected, not the home-manager modules.
-      inputs.nixpkgs.follows = "nixpkgs-unstable";
+      inputs.nixpkgs.follows = "nixpkgs";
     };
 
     sops-nix = {
@@ -60,28 +56,6 @@
         {
           programs.command-not-found.enable = false;
           programs.nix-index.enable = true;
-
-          # Temporary: upstream force-pushed the copilot.lua v2.0.4 tag on
-          # GitHub after nixpkgs 26.05 recorded its hash, so the pinned SHA
-          # no longer matches. Pin the new content hash to unblock eval.
-          # Remove once nixpkgs regenerates its vim-plugins manifest.
-          # Use `extend` (not `//`) so that plugins depending on copilot-lua
-          # (e.g. copilot-cmp) resolve through the overridden scope and don't
-          # pull the stale derivation back into the closure.
-          nixpkgs.overlays = [
-            (final: prev: {
-              vimPlugins = prev.vimPlugins.extend (vimFinal: vimPrev: {
-                copilot-lua = vimPrev.copilot-lua.overrideAttrs (_: {
-                  src = prev.fetchFromGitHub {
-                    owner = "zbirenbaum";
-                    repo = "copilot.lua";
-                    tag = "v2.0.4";
-                    hash = "sha256-05f76OeWBlFmlUh90tH4XMMKfNI1jnhuIJDqYPPQokA=";
-                  };
-                });
-              });
-            })
-          ];
         })
 
         # home-manager integration
