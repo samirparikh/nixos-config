@@ -178,6 +178,41 @@ Note that `nvim-treesitter.withAllGrammars` has the **same `outPath`** as the ba
 
 **Check `git --list-cmds=builtins` before adding a git alias.** git 2.54 added a builtin `git history` (`reword`/`split`), which silently shadowed the `history` alias — builtins always win and git emits no warning. The alias is now `hist`.
 
+### Post-channel-jump verification playbook
+
+Run after any channel jump or kernel bump, on either host. The 26.05 round proved a clean `nix build` says nothing about runtime breakage, so none of this is skippable — each check guards a specific failure from the section above. Lives here, not in an open item, so it outlives whichever upgrade is currently in flight.
+
+```bash
+nixos-version                                # confirm you booted the new generation
+systemctl --failed                           # expect "0 loaded units listed"
+nvim --headless -c 'qa'                      # zero output = treesitter + copilot OK
+git hist | head -3                           # alias resolves, not shadowed by a builtin
+tailscale status | head -3                   # tailnet up
+bluetoothctl show | head -5                  # adapter present
+```
+
+Desktop only (both are sops-coupled; t450s has neither):
+
+```bash
+systemctl is-active configure-search-domain  # active
+resolvectl domain                            # search domain still set
+test -e /run/secrets/search_domain; echo $?  # 0
+```
+
+`/run/secrets.d` is `root:keys` and `samir` is not in `keys`, so `ls /run/secrets` fails without sudo. Test individual paths by name instead — traverse (`--x`) is permitted.
+
+**DNS block re-test.** Confirms the resolver still reaches AdGuard *and* still honours its blocklist — a reachable resolver that stopped filtering looks identical to a working one from `resolvectl` alone. Substitute any domain you currently block (`amazon.com` was the 2026-12-19 case); picking an unblocked domain makes this check silently vacuous.
+
+```bash
+resolvectl dns                               # desktop: 192.168.1.229 / t450s: 100.96.175.20
+dig +short @192.168.1.229 amazon.com         # 0.0.0.0 — AdGuard itself is blocking
+dig +short @127.0.0.53  amazon.com           # 0.0.0.0 — resolved is routed through it
+```
+
+Both must return `0.0.0.0`. First passes, second doesn't → the pin or the firewall allow-list regressed. Neither passes → check AdGuard itself before suspecting this config. On t450s substitute `100.96.175.20`, and note its pin is a hard dependency on Tailscale being up, so check `tailscale status` first there.
+
+**This proves nothing about browsers.** Firefox resolves over DoH and bypasses every check above (open item 3) — so a passing `dig` alongside a blocked site that still loads is the *expected* state until that is fixed, not a new regression. Check browsers separately at `about:networking#dns`.
+
 ## Open items / next session TODOs
 
 Kept here (rather than in a separate TODO file) so `CLAUDE.md`'s always-loaded context surfaces them at the start of every session.
@@ -209,7 +244,9 @@ sudo reboot
 
 Use `boot` (not `switch`) — the jump crosses a channel. The desktop's bootloader is UEFI + systemd-boot, so a bad activation just means picking the previous entry at boot.
 
-After reboot, repeat the t450s verification playbook (nvim headless, `git hist`, `systemctl --failed`, tailscale/DNS/bluetooth). The one 26.11 eval-time assertion both hosts shared is the Mullvad daemon/GUI split; that fix is already in-tree (see `modules/services/services.nix`), so the desktop rebuild should not re-encounter it. `.NET` (item 1) can ride this rebuild — un-stub first, run the cache dry-run, revert if anything shows "will be built".
+The one 26.11 eval-time assertion both hosts shared is the Mullvad daemon/GUI split; that fix is already in-tree (see `modules/services/services.nix`), so the desktop rebuild should not re-encounter it. `.NET` (item 1) can ride this rebuild — un-stub first, run the cache dry-run, revert if anything shows "will be built". Prefer not to: one variable at a time across a channel jump.
+
+After reboot, run the "Post-channel-jump verification playbook" (under Architecture above) — all of it, including the DNS block re-test.
 
 Separately, "leaning further on `nixpkgs-unstable`" was the longer-term framing on the original item. Nothing concrete has happened there beyond already being branch-pinned (which makes a flip trivial if it's ever wanted). Not tracked here as a live TODO.
 
