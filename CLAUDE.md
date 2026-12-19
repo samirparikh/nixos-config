@@ -118,6 +118,33 @@ The laptop deliberately diverges from the desktop in a handful of places. These 
 - **`dns.nix` stays off t450s.** It installs the `nextdns` package and the `configure-search-domain` oneshot that depends on sops. The laptop imports `modules/services/dns-resolved.nix` instead, which pins DNS to AdGuard over the tailnet (`100.96.175.20`) rather than the LAN IP (`192.168.1.229`) — reachable from every network at the cost of a hard dependency on Tailscale being up.
 - **`nix-ld` stays off t450s** until something actually needs to run a non-nixpkgs dynamically linked binary there.
 
+### DNS, and why the browser escapes AdGuard
+
+Both hosts route all DNS to the **AdGuard Home appliance** — it does *not* run on either machine. They reach it by different addresses: `nixos` imports `modules/services/dns.nix` and pins the LAN IP `192.168.1.229`; `t450s` imports `dns-resolved.nix` and pins the tailnet IP `100.96.175.20` (see "t450s divergences" above). Both set `Domains = "~."` to force everything through AdGuard, `FallbackDNS = []` so an AdGuard outage fails loudly instead of silently leaking to Google/Cloudflare, and NetworkManager with `ignore-auto-dns` so DHCP can't override the pin.
+
+`dns-resolved.nix` is **not** a "portable subset" of `dns.nix` — both pin DNS and apply the same firewall structure. It differs only in omitting the `nextdns` package and the sops-coupled `configure-search-domain` oneshot.
+
+NextDNS is retired — superseded by the AdGuard pin, commented out in `dns.nix`. The `nextdns` CLI is still in `systemPackages` but nothing uses it.
+
+**The port-53 firewall cannot stop DNS-over-HTTPS, by construction.** `networking.firewall.extraCommands` allow-lists `--dport 53` to loopback, AdGuard, Tailscale MagicDNS, and Mullvad-on-`wg0-mullvad`, rejecting all other IPv4 DNS and *all* IPv6 DNS. DoH is port 443 TLS to an ordinary-looking web host, indistinguishable from any other HTTPS request at the packet-filter level. The port-53 lockdown still earns its keep against classic resolver leaks, but it is structurally blind to DoH. Don't reach for a firewall rule to fix a DoH bypass — fix it at the client.
+
+**Diagnosed 2026-12-19: Firefox bypasses AdGuard via DoH.** Symptom was a domain blocked in AdGuard (`amazon.com`) still loading in Firefox. AdGuard was working correctly the whole time — both `dig @192.168.1.229 amazon.com` and `dig @127.0.0.53 amazon.com` returned `0.0.0.0`. Firefox simply wasn't asking. `~/.mozilla/firefox/samir/prefs.js` (the active profile per `profiles.ini`) carries Mozilla's US auto-rollout:
+
+```
+doh-rollout.mode         = 2        # DoH active, TRR-first
+doh-rollout.self-enabled = true
+doh-rollout.uri          = "https://mozilla.cloudflare-dns.com/dns-query"
+```
+
+**Still unfixed** — see open item 3 for the patch. When fixing, prefer `programs.firefox.policies.DNSOverHTTPS = { Enabled = false; Locked = true; }` over profile prefs alone: policy writes `policies.json`, which the rollout heuristics cannot override and which greys out the UI toggle, whereas a bare pref can be flipped back by Mozilla. `programs.firefox.policies` is a long-standing home-manager option (defined in `modules/programs/firefox/mkFirefoxModule.nix`, where it feeds the wrapper's `extraPolicies`) — confirmed present on the 26.05 pin; re-confirm on 26.11 if it fails to evaluate. `network.trr.mode = 5` means "off by choice" (not `0`, which merely means "off by default" and lets the rollout re-enable it).
+
+**Two adjacent bypasses, both separate from DoH:**
+
+- **Mozilla IP Protection** — `home/programs/firefox.nix:63` sets `browser.ipProtection.enabled = true`; the profile shows `egressLocation = "BE"` and `userEnableCount = 3`. When toggled on, traffic *and* DNS egress through Mozilla's proxy, bypassing AdGuard regardless of the DoH setting. Deliberately configured, so it's a choice rather than a bug — but it is a second hole, and disabling DoH alone does not close it.
+- **Chromium** — `~/.config/chromium/Local State` has `dns_over_https.mode = "automatic"`. Automatic only upgrades when the configured resolver is on Chromium's known-provider list; both `192.168.1.229` and `100.96.175.20` are private addresses, so no upgrade happens and AdGuard is respected today. Not guaranteed across versions, so re-check if blocks start leaking in Chromium.
+
+Verify any fix at `about:networking#dns` — the **TRR** column should read `false` for every row. Note that `resolvectl query` reporting a blocked answer proves only that *resolved* is filtered; it says nothing about what the browser is doing.
+
 ### Temporary: .NET tooling disabled
 
 The following .NET-touching packages are commented out to avoid building `dotnet-vmr-10.0.301` (and `10.0.9` transitively) from source, which had no binary cache on the nixpkgs pin at the time (then 25.11/unstable) and takes hours. Not yet re-checked against 26.11 — see open item 1.
@@ -185,3 +212,27 @@ Use `boot` (not `switch`) — the jump crosses a channel. The desktop's bootload
 After reboot, repeat the t450s verification playbook (nvim headless, `git hist`, `systemctl --failed`, tailscale/DNS/bluetooth). The one 26.11 eval-time assertion both hosts shared is the Mullvad daemon/GUI split; that fix is already in-tree (see `modules/services/services.nix`), so the desktop rebuild should not re-encounter it. `.NET` (item 1) can ride this rebuild — un-stub first, run the cache dry-run, revert if anything shows "will be built".
 
 Separately, "leaning further on `nixpkgs-unstable`" was the longer-term framing on the original item. Nothing concrete has happened there beyond already being branch-pinned (which makes a flip trivial if it's ever wanted). Not tracked here as a live TODO.
+
+### 3. Disable Firefox DoH so AdGuard blocks actually apply
+
+Diagnosed 2026-12-19, **patch not yet applied**. Full analysis in "DNS, and why the browser escapes AdGuard" above. Firefox resolves over Cloudflare DoH and ignores the AdGuard pin, so domains blocked in AdGuard still load.
+
+`home/programs/firefox.nix` is imported by **both** hosts, so this change lands on the laptop too. t450s is already on 26.11 and can take it on a normal rebuild; the desktop picks it up with the pending rebuild in item 2.
+
+```nix
+programs.firefox = {
+  policies.DNSOverHTTPS = {
+    Enabled = false;
+    Locked = true;
+  };
+
+  profiles.samir.settings = {
+    "network.trr.mode" = 5;              # 5 = off by choice; 0 lets the rollout re-enable
+    "doh-rollout.disable-heuristics" = true;
+  };
+};
+```
+
+Then confirm at `about:networking#dns` (TRR column all `false`) and re-test a domain blocked in AdGuard.
+
+Deliberately **out of scope**: `browser.ipProtection.enabled` stays as-is. It's a configured choice, not an oversight — but note that leaving it on means AdGuard is still bypassed whenever the proxy is toggled on, so "blocked in AdGuard" is not a security guarantee on this machine.

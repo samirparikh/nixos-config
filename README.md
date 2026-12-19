@@ -7,61 +7,79 @@ This is a modular NixOS configuration using flakes, home-manager, and sops-nix f
 ```
 nixos-config/
 ├── flake.nix                      # Main flake configuration with inputs
-├── flake.lock                     # Locked flake dependencies
+├── flake.lock                     # Locked flake dependencies (must stay git-tracked)
 ├── .sops.yaml                     # SOPS configuration for secret encryption
+├── CLAUDE.md                      # Architecture notes + open items (read this first)
 ├── secrets/                       # Encrypted secrets (YAML files)
-│   ├── nextdns.yaml
-│   └── search-domain.yaml
+│   ├── nextdns.yaml               # Retained but referenced by nothing
+│   └── search-domain.yaml         # The one live secret (defaultSopsFile)
 ├── hosts/
-│   └── nixos/                     # Host-specific configuration
-│       ├── default.nix            # Main host config, imports modules
-│       ├── hardware-configuration.nix  # Hardware-specific settings
-│       └── filesystems-home.nix   # Filesystem configuration
+│   ├── nixos/                     # Desktop host configuration
+│   │   ├── default.nix            # Main host config, imports modules
+│   │   ├── hardware-configuration.nix  # Hardware-specific settings
+│   │   └── filesystems-home.nix   # Filesystem configuration
+│   └── t450s/                     # ThinkPad laptop host configuration
+│       ├── default.nix            # Inlines its own GRUB/legacy-BIOS boot config
+│       └── hardware-configuration.nix
 ├── modules/
 │   ├── system/                    # System-level modules
-│   │   ├── boot.nix               # Boot loader and kernel settings
+│   │   ├── boot-uefi.nix          # UEFI/systemd-boot loader (nixos only)
+│   │   ├── kernel.nix             # Kernel package selection (both hosts)
 │   │   ├── networking.nix         # Network configuration
 │   │   ├── security.nix           # Security settings
 │   │   ├── users.nix              # User account management
 │   │   ├── locale.nix             # Locale and timezone settings
-│   │   ├── btrfs-subvolumes.nix   # Btrfs subvolume management
+│   │   ├── btrfs-subvolumes.nix   # Btrfs subvolume management (nixos only)
 │   │   └── virtualization.nix     # VM/container configuration
 │   ├── hardware/                  # Hardware-specific modules
 │   │   ├── audio.nix              # Audio configuration
 │   │   ├── bluetooth.nix          # Bluetooth settings
 │   │   └── graphics.nix           # GPU and graphics settings
 │   ├── services/                  # Service configurations
-│   │   ├── services.nix           # General services
-│   │   ├── backup.nix             # Backup configuration
+│   │   ├── services.nix           # General services (incl. Tailscale)
 │   │   ├── btrbk.nix              # Btrfs snapshot backups with btrbk
-│   │   └── dns.nix                # DNS and NextDNS configuration
+│   │   ├── uptime-kuma.nix        # Uptime Kuma monitoring
+│   │   ├── dns.nix                # DNS pinned to AdGuard Home (nixos)
+│   │   └── dns-resolved.nix       # Same pin, minus sops bits (t450s)
 │   └── desktop/                   # Desktop environment modules
-│       └── kde.nix                # KDE Plasma configuration
+│       ├── kde.nix                # KDE Plasma configuration
+│       └── nix-ld.nix             # Dynamic linker shim (nixos only)
 └── home/
-    ├── default.nix                # Main home-manager configuration
-    └── programs/                  # Per-program home-manager configs
+    ├── nixos/default.nix          # Desktop home-manager config + packages
+    ├── t450s/default.nix          # Laptop home-manager config + packages
+    └── programs/                  # Shared per-program home-manager configs
         ├── terminal/              # Terminal-related programs
         │   ├── bash.nix
         │   ├── fish.nix
         │   ├── git.nix
         │   ├── starship.nix
+        │   ├── neovim/
         │   ├── tmux/
-        │   └── vim/
+        │   ├── vim/
+        │   └── zed/
+        ├── catppuccin.nix         # Global catppuccin toggles (both hosts)
+        ├── direnv.nix             # direnv configuration
         ├── firefox.nix            # Firefox configuration with extensions
         ├── vscode.nix             # VS Code configuration
         └── virtmanager.nix        # Virtual Machine Manager
 ```
 
+Each host picks its own subset of `home/programs/*`, so the two hosts share the
+program modules but not the package list.
+
 ### Flake Inputs
 
 This configuration uses the following flake inputs:
-- **nixpkgs** - NixOS package collection (25.11)
-- **home-manager** - User environment management
+- **nixpkgs** - NixOS package collection (26.11, the stable channel)
+- **nixpkgs-unstable** - Exposed as `pkgs-unstable` for packages needing frequent updates
+- **home-manager** - User environment management (release-26.11)
 - **nur** - Nix User Repository (for Firefox extensions)
-- **btrfs-backup** - Custom btrfs backup solution
 - **speedup** - Custom package
 - **catppuccin** - Catppuccin theming
 - **sops-nix** - Secret management with SOPS
+
+There are no rev pins — every input follows a branch, so `nix flake update` moves
+all of them.
 
 ## Usage
 
@@ -77,32 +95,52 @@ This configuration uses the following flake inputs:
 ### Building the configuration
 
 ```bash
-# Build and switch to the new configuration
+# Build and switch to the new configuration (use .#t450s on the laptop)
 sudo nixos-rebuild switch --flake .#nixos
 
 # Test without switching
 sudo nixos-rebuild test --flake .#nixos
 
-# Update flake inputs
+# Update all flake inputs
 nix flake update
+
+# Update a single input
+nix flake update nixpkgs
+
+# Surface evaluation warnings without building
+nix eval --raw .#nixosConfigurations.nixos.config.system.build.toplevel.drvPath
 ```
+
+> **Note:** the config is on 26.11, but `nixos` (desktop) has not yet been rebuilt onto
+> it. Use `nixos-rebuild boot` + reboot rather than `switch` for that first jump, since
+> it crosses a channel. See open item 2 in `CLAUDE.md`.
 
 ## Customization
 
 ### Enable/Disable Features
 
-Edit `hosts/nixos/default.nix` and toggle the options:
+There is no custom options layer (no `mySystem.*` namespace). Features are toggled by
+adding or commenting out module imports in `hosts/<host>/default.nix` and
+`home/<host>/default.nix`.
+
+**Virtualization is a coupled toggle** — enabling it requires *both*:
 
 ```nix
-mySystem.services.docker.enable = true;
-mySystem.desktop.gnome.enable = true;
+# hosts/<host>/default.nix
+../../modules/system/virtualization.nix
+# home/<host>/default.nix
+../programs/virtmanager.nix
 ```
+
+Comments in both files flag the dependency.
 
 ### Add New Modules
 
 1. Create a new module file in the appropriate `modules/` subdirectory
 2. Import it in your host configuration
-3. Use `mkEnableOption` for toggleable features
+3. **`git add` it before building.** For a git flake, Nix only reads git-tracked files,
+   so an untracked module fails evaluation with
+   `Path '...' in the repository is not tracked by Git`.
 
 ## SOPS Encryption for Secrets
 
@@ -219,15 +257,21 @@ This configuration uses [sops-nix](https://github.com/Mic92/sops-nix) to securel
 
 ### Example: Current Configuration
 
-This configuration uses SOPS for:
-- **NextDNS configuration** (`secrets/nextdns.yaml`) - Referenced in `modules/services/dns.nix:10`
-- **Search domain** (`secrets/search-domain.yaml`) - Used in `modules/services/dns.nix:83`
+There is exactly **one live secret**:
 
-Both secrets are configured in `hosts/nixos/default.nix:96-104` and accessed via:
-```nix
-config.sops.secrets.nextdns_config.path
-config.sops.secrets.search_domain.path
-```
+- **Search domain** (`secrets/search-domain.yaml`, also the `defaultSopsFile`) — read by
+  the `configure-search-domain` oneshot in `modules/services/dns.nix` to write
+  `/etc/systemd/resolved.conf.d/90-search-domain.conf`. Declared in
+  `hosts/nixos/default.nix` and accessed via `config.sops.secrets.search_domain.path`.
+
+`secrets/nextdns.yaml` is retained but **referenced by nothing** — NextDNS was superseded
+by the AdGuard Home pin, and the `nextdns_config` declaration was removed because
+sops-nix decrypts every declared secret into `/run/secrets` at boot whether or not
+anything reads it. Don't declare a secret until its consumer exists.
+
+**sops is desktop-only.** `t450s` imports `modules/services/dns-resolved.nix` instead of
+`dns.nix` and declares no secrets. `.sops.yaml` lists one recipient, so the laptop cannot
+decrypt these files even if it imported the module.
 
 ### Important Notes
 
@@ -236,6 +280,43 @@ config.sops.secrets.search_domain.path
 - The private key (`~/.config/sops/age/keys.txt`) must **never** be committed
 - Each secret file is encrypted with the public keys defined in `.sops.yaml`
 - Secrets are decrypted at activation time and made available to services
+
+## DNS
+
+Both hosts route all DNS to an **AdGuard Home appliance** — it does not run on either
+machine. They reach it by different addresses:
+
+| Host | Module | AdGuard address |
+|------|--------|-----------------|
+| `nixos` | `modules/services/dns.nix` | `192.168.1.229` (LAN) |
+| `t450s` | `modules/services/dns-resolved.nix` | `100.96.175.20` (tailnet) |
+
+The laptop uses the tailnet IP so AdGuard stays reachable from every network it connects
+to, at the cost of a hard dependency on Tailscale being up. `dns-resolved.nix` is *not* a
+subset of `dns.nix` — both pin DNS and apply the same firewall structure; it differs only
+in omitting the NextDNS package and the sops-coupled search-domain oneshot.
+
+`services.resolved` sets `Domains = "~."` to force all queries through AdGuard, and
+`FallbackDNS = []` so an AdGuard outage fails loudly instead of silently leaking to a
+public resolver. NetworkManager runs with `ipv4/ipv6.ignore-auto-dns = true` so
+DHCP-advertised resolvers can't override the pin.
+
+The firewall allow-lists outbound port 53 to loopback, AdGuard, Tailscale MagicDNS, and
+Mullvad (only on `wg0-mullvad`), rejecting all other IPv4 DNS and **all** IPv6 DNS.
+
+### Known gap: browsers bypass AdGuard via DNS-over-HTTPS
+
+**A port-53 allow-list cannot filter DoH.** DoH is port 443 TLS to an ordinary-looking
+web host, indistinguishable from other HTTPS traffic at the packet-filter level. Firefox
+ships with Mozilla's DoH rollout enabled for US users and resolves via Cloudflare,
+so **domains blocked in AdGuard still load in Firefox**. Mozilla IP Protection
+(`browser.ipProtection.enabled`, set in `home/programs/firefox.nix`) is a second,
+independent bypass.
+
+This is not yet fixed. See the DNS section and open item 3 in `CLAUDE.md` for the
+analysis and the patch. Verify any fix at `about:networking#dns` — the TRR column should
+read `false` for every row. Note that `resolvectl query` showing a blocked answer proves
+only that systemd-resolved is filtered; it says nothing about what a browser is doing.
 
 ## Btrfs Backups with btrbk
 
